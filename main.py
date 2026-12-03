@@ -248,6 +248,40 @@ progress::-moz-progress-bar {
 .msg-error { background: #fee2e2; color: #b91c1c; }
 .msg-info { background: #ede9fe; color: #5b21b6; }
 
+.calendar-heading {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.calendar-month { font-size: 1.35rem; font-weight: 800; color: var(--primary); }
+.calendar-weekdays, .calendar-grid {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+}
+.calendar-weekday {
+    text-align: center; font-weight: 800; color: var(--muted);
+    padding: 8px 2px; font-size: 0.82rem;
+}
+.calendar-day {
+    min-height: 92px; padding: 7px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--field); overflow-wrap: anywhere;
+}
+.calendar-day.empty { background: transparent; border: 1px dashed var(--border); }
+.calendar-day.today { border: 2px solid var(--primary); }
+.calendar-number { font-weight: 800; margin-bottom: 5px; }
+.calendar-assignment {
+    display: block; font-size: 0.72rem; line-height: 1.25;
+    padding: 3px 5px; margin: 3px 0; border-radius: 6px;
+    background: #ede9fe; color: #5b21b6;
+}
+.calendar-assignment.done { background: #d1fae5; color: #047857; }
+.calendar-legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 0.85rem; }
+@media (max-width: 600px) {
+    .calendar-weekdays, .calendar-grid { gap: 3px; }
+    .calendar-day { min-height: 76px; padding: 4px; }
+    .calendar-assignment { font-size: 0.64rem; padding: 2px; }
+    .calendar-weekday { font-size: 0.7rem; }
+}
+
 @keyframes pop {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }
@@ -582,6 +616,83 @@ def up_next_card(state: State) -> Div:
     )
 
 
+def assignment_key(assignment: Assignment) -> str:
+    """Create a readable unique selection label for an assignment."""
+    return (
+        assignment.name + " — " + assignment.course
+        + " (" + assignment.due_date + ")"
+    )
+
+
+def build_calendar(state: State) -> Div:
+    """Build a monthly calendar and place assignments on their due dates."""
+    today = date.today()
+    first_day = date(today.year, today.month, 1)
+
+    if today.month == 12:
+        next_month = date(today.year + 1, 1, 1)
+    else:
+        next_month = date(today.year, today.month + 1, 1)
+
+    days_in_month = (next_month - first_day).days
+    starting_weekday = first_day.weekday()
+    weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+    weekday_headers = [
+        Div(day_name, classes="calendar-weekday")
+        for day_name in weekday_names
+    ]
+
+    day_cells = []
+    for blank in range(starting_weekday):
+        day_cells.append(Div("", classes="calendar-day empty"))
+
+    for day_number in range(1, days_in_month + 1):
+        current_day = date(today.year, today.month, day_number)
+        due_items = []
+
+        for assignment in state.assignments:
+            due_day = parse_date(assignment.due_date)
+            if due_day == current_day:
+                item_class = (
+                    "calendar-assignment done"
+                    if assignment.completed else "calendar-assignment"
+                )
+                due_items.append(
+                    Div(assignment.name, classes=item_class)
+                )
+
+        day_class = "calendar-day"
+        if current_day == today:
+            day_class += " today"
+
+        day_cells.append(Div(
+            Div(str(day_number), classes="calendar-number"),
+            *due_items,
+            classes=day_class
+        ))
+
+    while len(day_cells) % 7 != 0:
+        day_cells.append(Div("", classes="calendar-day empty"))
+
+    month_title = today.strftime("%B %Y")
+    return Div(
+        Div(
+            Div(month_title, classes="calendar-month"),
+            Div("Assignments due this month", classes="muted"),
+            classes="calendar-heading"
+        ),
+        Div(*weekday_headers, classes="calendar-weekdays"),
+        Div(*day_cells, classes="calendar-grid"),
+        Div(
+            Span("● Purple: upcoming assignment"),
+            Span("● Green: completed assignment"),
+            classes="calendar-legend"
+        ),
+        classes="card"
+    )
+
+
 # -------------------------
 # HOME PAGE
 # -------------------------
@@ -645,6 +756,9 @@ def home(
 
         up_next_card(state),
 
+        Header("Assignment Calendar", 2),
+        build_calendar(state),
+
         Header("Jump to", 2),
         Button("Assignments", "assignments"),
         Button("Grades", "grades"),
@@ -661,14 +775,24 @@ def home(
 @route
 def assignments(
     state: State,
-    show_completed: bool = False
+    show_completed: bool = False,
+    assignment_to_complete: str = "",
+    completed_assignment_to_remove: str = ""
 ) -> Page:
-    """Display assignments and completion information."""
+    """Display assignments and controls for completing or removing them."""
     state.show_completed = show_completed
-
     visible_assignments: list[list[Any]] = []
+    completed_options = []
+    unfinished_options = []
 
     for assignment in state.assignments:
+        label = assignment_key(assignment)
+
+        if assignment.completed:
+            completed_options.append(label)
+        else:
+            unfinished_options.append(label)
+
         if state.show_completed or not assignment.completed:
             visible_assignments.append([
                 assignment.name,
@@ -683,10 +807,17 @@ def assignments(
         visible_assignments = [["No assignments to display",
                                 "-", "-", "-", "-", "-"]]
 
+    if not completed_options:
+        completed_options = ["No completed assignments"]
+    if not unfinished_options:
+        unfinished_options = ["No unfinished assignments"]
+
     return Page(state, [
         Header("Assignments"),
         Div("📚 Everything on your plate, in one place.",
             classes="subtitle"),
+
+        message_box(state.form_message, "info"),
 
         Table(
             visible_assignments,
@@ -698,10 +829,86 @@ def assignments(
         CheckBox("show_completed", state.show_completed),
         LineBreak(),
         Button("Update Assignment List", "assignments"),
+
+        Div(
+            Header("Mark an assignment completed", 3),
+            Div("Choose an unfinished assignment after you finish it.",
+                classes="muted"),
+            SelectBox("assignment_to_complete", unfinished_options),
+            Button("Mark as Completed", "complete_assignment"),
+            classes="card"
+        ),
+
+        Div(
+            Header("Remove a completed assignment", 3),
+            Div("This permanently removes the selected assignment "
+                "from your tracker and dashboard.",
+                classes="muted"),
+            SelectBox(
+                "completed_assignment_to_remove", completed_options
+            ),
+            Button("Remove Completed Assignment", "remove_assignment"),
+            classes="card"
+        ),
+
         Button("Add Assignment", "add_assignment"),
         LineBreak(),
         Link("Return Home", "home")
     ])
+
+
+@route
+def complete_assignment(
+    state: State,
+    assignment_to_complete: str = ""
+) -> Page:
+    """Mark the selected unfinished assignment as completed."""
+    match = None
+
+    for assignment in state.assignments:
+        if assignment_key(assignment) == assignment_to_complete:
+            match = assignment
+            break
+
+    if match is None or match.completed:
+        state.form_message = "Please choose an unfinished assignment."
+    else:
+        match.completed = True
+        state.form_message = match.name + " marked as completed."
+
+    return assignments(state, state.show_completed)
+
+
+@route
+def remove_assignment(
+    state: State,
+    completed_assignment_to_remove: str = ""
+) -> Page:
+    """Remove one assignment, allowing removal only after completion."""
+    kept_assignments = []
+    removed_name = ""
+
+    for assignment in state.assignments:
+        if (assignment_key(assignment)
+                == completed_assignment_to_remove):
+            if assignment.completed:
+                removed_name = assignment.name
+            else:
+                kept_assignments.append(assignment)
+        else:
+            kept_assignments.append(assignment)
+
+    if removed_name:
+        state.assignments = kept_assignments
+        state.form_message = (
+            "Removed completed assignment: " + removed_name + "."
+        )
+    else:
+        state.form_message = (
+            "Please select an assignment that is marked completed."
+        )
+
+    return assignments(state, state.show_completed)
 
 
 # -------------------------
@@ -1369,6 +1576,56 @@ def test_assignments_route() -> None:
     assert assert_has(page, "Chapter 4 Review")
 
 
+def test_complete_assignment_route() -> None:
+    """Test marking an unfinished assignment as completed."""
+    state = make_initial_state()
+    target = state.assignments[0]
+    label = assignment_key(target)
+
+    page = complete_assignment(state, label)
+
+    assert target.completed is True
+    assert state.form_message.startswith(target.name)
+    assert assert_has(page, "Remove a completed assignment")
+
+
+def test_remove_assignment_route() -> None:
+    """Test removing a completed assignment from the tracker."""
+    state = make_initial_state()
+    completed = state.assignments[2]
+    label = assignment_key(completed)
+    old_count = len(state.assignments)
+
+    page = remove_assignment(state, label)
+
+    assert len(state.assignments) == old_count - 1
+    assert all(assignment_key(item) != label
+               for item in state.assignments)
+    assert state.form_message.startswith("Removed completed assignment")
+    assert assert_has(page, "Assignments")
+
+
+def test_remove_unfinished_assignment_is_rejected() -> None:
+    """Test that unfinished assignments cannot be removed."""
+    state = make_initial_state()
+    unfinished = state.assignments[0]
+    old_count = len(state.assignments)
+
+    remove_assignment(state, assignment_key(unfinished))
+
+    assert len(state.assignments) == old_count
+    assert not unfinished.completed
+
+
+def test_calendar_route_content() -> None:
+    """Test that the dashboard includes its assignment calendar."""
+    state = make_initial_state()
+    page = home(state)
+
+    assert assert_has(page, "Assignment Calendar")
+    assert assert_has(page, date.today().strftime("%B %Y"))
+
+
 def test_add_assignment_route() -> None:
     """Test the assignment form and saving an assignment."""
     state = make_initial_state()
@@ -1563,6 +1820,10 @@ def run_tests() -> None:
     test_index_route()
     test_home_route()
     test_assignments_route()
+    test_complete_assignment_route()
+    test_remove_assignment_route()
+    test_remove_unfinished_assignment_is_rejected()
+    test_calendar_route_content()
     test_add_assignment_route()
     test_add_assignment_bad_date()
     test_grades_route()
